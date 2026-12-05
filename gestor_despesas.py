@@ -34,6 +34,28 @@ def limpar_valor_monetario(texto):
         return 0.0
 
 
+async def fechar_modal_novidades(page):
+    """Fecha o pop-up 'Novidades da Utmify' caso esteja aberto na tela."""
+    modal_novidades = page.locator('div[role="dialog"][aria-label="Novidades da Utmify"].is-open')
+    try:
+        # Aguarda rapidamente (até 3s) caso o modal demore um instante para animar/abrir
+        await modal_novidades.wait_for(state="visible", timeout=3000)
+        print(" -> Modal 'Novidades da Utmify' detectado. Fechando...")
+        
+        # Tenta clicar no botão de fechar dentro do modal; se não achar, usa Escape
+        botao_fechar = modal_novidades.locator('button').first
+        if await botao_fechar.count() > 0:
+            await botao_fechar.click()
+        else:
+            await page.keyboard.press("Escape")
+            
+        await modal_novidades.wait_for(state="hidden", timeout=5000)
+        print(" -> Modal fechado com sucesso.")
+    except Exception:
+        # Se o modal não aparecer em 3 segundos, segue normalmente
+        pass
+
+
 async def gerenciar_gastos():
     async with async_playwright() as p:
         launch_options = {
@@ -106,7 +128,8 @@ async def gerenciar_gastos():
                 timeout=60000,
             )
             await page.locator('h2.fw-bolder.mb-1').first.wait_for(state="visible", timeout=30000)
-            await page.wait_for_timeout(3000)
+            await fechar_modal_novidades(page)
+            await page.wait_for_timeout(2000)
 
             elementos_h2 = await page.locator('h2.fw-bolder.mb-1').all_inner_texts()
 
@@ -143,7 +166,10 @@ async def gerenciar_gastos():
                 timeout=60000,
             )
             await page.locator('#select2-select-data-container').wait_for(state="visible", timeout=30000)
-            await page.wait_for_timeout(2000)
+            
+            # Fecha o pop-up "Novidades da Utmify" caso esteja bloqueando a tela
+            await fechar_modal_novidades(page)
+            await page.wait_for_timeout(1000)
 
             # Conferir e validar os lançamentos no período correto.
             await page.locator('#select2-select-data-container').click()
