@@ -35,25 +35,29 @@ def limpar_valor_monetario(texto):
 
 
 async def fechar_modal_novidades(page):
-    """Fecha o pop-up 'Novidades da Utmify' caso esteja aberto na tela."""
-    modal_novidades = page.locator('div[role="dialog"][aria-label="Novidades da Utmify"].is-open')
-    try:
-        # Aguarda rapidamente (até 3s) caso o modal demore um instante para animar/abrir
-        await modal_novidades.wait_for(state="visible", timeout=3000)
-        print(" -> Modal 'Novidades da Utmify' detectado. Fechando...")
-        
-        # Tenta clicar no botão de fechar dentro do modal; se não achar, usa Escape
-        botao_fechar = modal_novidades.locator('button').first
-        if await botao_fechar.count() > 0:
-            await botao_fechar.click()
-        else:
-            await page.keyboard.press("Escape")
-            
-        await modal_novidades.wait_for(state="hidden", timeout=5000)
-        print(" -> Modal fechado com sucesso.")
-    except Exception:
-        # Se o modal não aparecer em 3 segundos, segue normalmente
-        pass
+    """Bloqueia via CSS e remove do DOM o pop-up 'Novidades da Utmify'."""
+    # 1. Injeta CSS para impedir que o backdrop bloqueie cliques mesmo se reaparecer
+    await page.add_style_tag(content="""
+        .wn-backdrop,
+        div[role="dialog"][aria-label="Novidades da Utmify"] {
+            display: none !important;
+            visibility: hidden !important;
+            pointer-events: none !important;
+        }
+    """)
+
+    # 2. Tenta fechar normalmente ou remove via JS se estiver visível
+    modal_novidades = page.locator('div[role="dialog"][aria-label="Novidades da Utmify"]')
+    if await modal_novidades.count() > 0:
+        print(" -> Modal 'Novidades da Utmify' detectado. Removendo bloqueio...")
+        await page.evaluate("""
+            document.querySelectorAll('.wn-backdrop, div[role="dialog"][aria-label="Novidades da Utmify"]').forEach(el => {
+                el.classList.remove('is-open');
+                el.remove();
+            });
+            document.body.style.overflow = 'auto';
+        """)
+        print(" -> Modal removido com sucesso.")
 
 
 async def gerenciar_gastos():
@@ -128,8 +132,8 @@ async def gerenciar_gastos():
                 timeout=60000,
             )
             await page.locator('h2.fw-bolder.mb-1').first.wait_for(state="visible", timeout=30000)
-            await fechar_modal_novidades(page)
             await page.wait_for_timeout(2000)
+            await fechar_modal_novidades(page)
 
             elementos_h2 = await page.locator('h2.fw-bolder.mb-1').all_inner_texts()
 
@@ -166,16 +170,17 @@ async def gerenciar_gastos():
                 timeout=60000,
             )
             await page.locator('#select2-select-data-container').wait_for(state="visible", timeout=30000)
-            
-            # Fecha o pop-up "Novidades da Utmify" caso esteja bloqueando a tela
+            await page.wait_for_timeout(1500)
+
+            # Bloqueia e remove o pop-up "Novidades da Utmify" antes de clicar
             await fechar_modal_novidades(page)
-            await page.wait_for_timeout(1000)
 
             # Conferir e validar os lançamentos no período correto.
             await page.locator('#select2-select-data-container').click()
             await page.get_by_role('option', name='Hoje', exact=True).click()
             await page.wait_for_url(re.compile(r'dateOption=today(?:&|$)'), timeout=30000)
             await page.wait_for_timeout(1500)
+            await fechar_modal_novidades(page)
 
             print(" -> Preenchendo formulário...")
             await page.get_by_role('button', name='Adicionar gasto', exact=True).click()
@@ -230,6 +235,7 @@ async def gerenciar_gastos():
 
             print(" -> Registro apareceu na lista. Confirmando persistência...")
             await page.reload(wait_until='domcontentloaded', timeout=60000)
+            await fechar_modal_novidades(page)
             await expect(registros).to_have_count(quantidade_antes + 1, timeout=30000)
 
             print(f" -> OK SUCESSO! Despesa de R$ {valor_exibido} registrada em {data_esperada} e confirmada após recarregar.")
