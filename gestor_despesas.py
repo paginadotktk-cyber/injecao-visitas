@@ -36,7 +36,6 @@ def limpar_valor_monetario(texto):
 
 async def fechar_modal_novidades(page):
     """Bloqueia via CSS e remove do DOM o pop-up 'Novidades da Utmify'."""
-    # 1. Injeta CSS para impedir que o backdrop bloqueie cliques mesmo se reaparecer
     await page.add_style_tag(content="""
         .wn-backdrop,
         div[role="dialog"][aria-label="Novidades da Utmify"] {
@@ -46,7 +45,6 @@ async def fechar_modal_novidades(page):
         }
     """)
 
-    # 2. Tenta fechar normalmente ou remove via JS se estiver visível
     modal_novidades = page.locator('div[role="dialog"][aria-label="Novidades da Utmify"]')
     if await modal_novidades.count() > 0:
         print(" -> Modal 'Novidades da Utmify' detectado. Removendo bloqueio...")
@@ -231,10 +229,15 @@ async def gerenciar_gastos():
             ).click()
 
             await expect(page.get_by_role('dialog', name='Adicionar Despesa', exact=True)).not_to_be_visible(timeout=30000)
-            await expect(registros).to_have_count(quantidade_antes + 1, timeout=30000)
 
-            print(" -> Registro apareceu na lista. Confirmando persistência...")
+            try:
+                await expect(registros).to_have_count(quantidade_antes + 1, timeout=10000)
+                print(" -> Registro apareceu na lista. Confirmando persistência...")
+            except AssertionError:
+                print(" -> Lista não atualizou automaticamente. Recarregando para confirmar...")
+
             await page.reload(wait_until='domcontentloaded', timeout=60000)
+            await page.wait_for_timeout(1500)
             await fechar_modal_novidades(page)
             await expect(registros).to_have_count(quantidade_antes + 1, timeout=30000)
 
@@ -260,7 +263,11 @@ async def main_loop():
         print(f"=== INICIANDO CICLO {i+1} DE {ciclos} ===")
         print("==========================================")
 
-        await gerenciar_gastos()
+        try:
+            await gerenciar_gastos()
+        except Exception as e:
+            print(f" -> Falha no ciclo {i+1}: {e}")
+            print(" -> Seguindo para o próximo ciclo sem encerrar o lote.")
 
         if i < ciclos - 1:
             print("\n -> Entrando em modo espera. Próxima leitura em exatos 20 minutos...")
