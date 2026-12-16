@@ -267,10 +267,17 @@ def create_paid_order(access_token):
             "browser_ip": perfil["ip"],
             "line_items": [
                 {
-                    "title": "Cast Iron Dutch Oven 5.5Qt",
+                    "title": "Men's 4-Piece Fragrance Set",
                     "quantity": 1,
                     "price": amount,
                     "requires_shipping": True,
+                }
+            ],
+            "shipping_lines": [
+                {
+                    "title": "Free Shipping",
+                    "price": "0.00",
+                    "code": "Free Shipping",
                 }
             ],
             "transactions": [
