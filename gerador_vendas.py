@@ -14,10 +14,10 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
-SHOP_DOMAIN = os.environ.get("SHOP_DOMAIN", "8tgm0b-p3.myshopify.com")
+SHOP_DOMAIN = os.environ.get("SHOP_DOMAIN", "9cj5bb-uw.myshopify.com")
 API_VERSION = "2023-10"
-CLIENT_ID = os.environ.get("SHOPIFY_CLIENT_ID", "d679b3a4b55f5f57b4518c851e7f15d3")
-CLIENT_SECRET = os.environ.get("SHOPIFY_CLIENT_SECRET", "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")
+CLIENT_ID = os.environ.get("SHOPIFY_CLIENT_ID", "869cd7c0c56019515aa943278950270c")
+CLIENT_SECRET = os.environ.get("SHOPIFY_CLIENT_SECRET", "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")
 REDIRECT_URI = "http://localhost:8000/callback"
 SCOPES = "write_orders,read_products"
 OUTPUT_FILE = ".shopify_offline_token.json"
