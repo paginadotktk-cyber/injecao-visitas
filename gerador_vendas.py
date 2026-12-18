@@ -1,133 +1,81 @@
 import datetime
-import hashlib
-import hmac
 import json
-import os
 import random
-import secrets
 import sys
-import threading
 import time
-import webbrowser
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.error import HTTPError
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-SHOP_DOMAIN = os.environ.get("SHOP_DOMAIN", "9cj5bb-uw.myshopify.com")
+SHOP_DOMAIN = "9cj5bb-uw.myshopify.com"
 API_VERSION = "2023-10"
-CLIENT_ID = os.environ.get("SHOPIFY_CLIENT_ID", "869cd7c0c56019515aa943278950270c")
-CLIENT_SECRET = os.environ.get("SHOPIFY_CLIENT_SECRET", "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")
-REDIRECT_URI = "http://localhost:8000/callback"
-SCOPES = "write_orders,read_products"
-OUTPUT_FILE = ".shopify_offline_token.json"
+CLIENT_ID = "869cd7c0c56019515aa943278950270c"
+CLIENT_SECRET = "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"
 
 BASE_AMOUNT = "179.90"
 DOUBLE_AMOUNT = "259.80"
 
+_token_cache = {"access_token": None, "expires_at": 0}
+
+
 # ==========================================
-# BLOCO DE AUTENTICAÇÃO
+# AUTENTICAÇÃO AUTOMÁTICA (CLIENT CREDENTIALS)
 # ==========================================
-class CallbackHandler(BaseHTTPRequestHandler):
-    server_version = "ShopifyOAuthLocal/1.0"
-
-    def do_GET(self):
-        parsed_url = urlparse(self.path)
-        params = parse_qs(parsed_url.query)
-        if parsed_url.path != "/callback":
-            self.send_response(404)
-            self.end_headers()
-            return
-        self.server.callback_params = params
-        message = (
-            "Autorizacao recebida com sucesso! Feche esta aba."
-            if "code" in params
-            else "Erro na autorizacao."
-        )
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.end_headers()
-        self.wfile.write(f"<html><body><h2>{message}</h2></body></html>".encode("utf-8"))
-        threading.Thread(target=self.server.shutdown, daemon=True).start()
-
-    def log_message(self, format, *args):
-        return
-
-
-def validate_hmac(params, client_secret):
-    received_hmac = params.get("hmac", [""])[0]
-    if not received_hmac:
-        return False
-    pairs = [
-        f"{k}={v}"
-        for k in sorted(params)
-        if k not in ("hmac", "signature")
-        for v in params[k]
-    ]
-    digest = hmac.new(
-        client_secret.encode("utf-8"), "&".join(pairs).encode("utf-8"), hashlib.sha256
-    ).hexdigest()
-    return hmac.compare_digest(digest, received_hmac)
-
-
-def exchange_code_for_token(code, client_secret):
+def fetch_access_token():
     url = f"https://{SHOP_DOMAIN}/admin/oauth/access_token"
-    body = json.dumps(
+    body = urlencode(
         {
+            "grant_type": "client_credentials",
             "client_id": CLIENT_ID,
-            "client_secret": client_secret,
-            "code": code,
-            "expiring": False,
+            "client_secret": CLIENT_SECRET,
         }
     ).encode("utf-8")
     request = Request(
-        url, data=body, method="POST", headers={"Content-Type": "application/json"}
+        url,
+        data=body,
+        method="POST",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
     )
     try:
         with urlopen(request, timeout=30) as response:
-            return json.loads(response.read().decode("utf-8"))
+            data = json.loads(response.read().decode("utf-8"))
     except HTTPError as error:
-        print("Erro Shopify:", error.read().decode("utf-8"))
+        print(
+            "Erro Shopify ao gerar token:",
+            error.code,
+            error.read().decode("utf-8"),
+        )
+        sys.exit(1)
+    except Exception as e:
+        print(f"Erro de conexão ao gerar token: {e}")
         sys.exit(1)
 
-
-def get_or_create_offline_token():
-    env_token = os.environ.get("SHOPIFY_ACCESS_TOKEN")
-    if env_token:
-        return env_token
-
-    if os.path.exists(OUTPUT_FILE):
-        try:
-            with open(OUTPUT_FILE, "r", encoding="utf-8") as file:
-                data = json.load(file)
-                if "access_token" in data:
-                    return data["access_token"]
-        except Exception:
-            pass
-
-    if os.environ.get("GITHUB_ACTIONS") == "true":
-        print("ERRO: Token não encontrado no GitHub Actions.")
+    access_token = data.get("access_token")
+    if not access_token:
+        print("Resposta inesperada da Shopify (sem access_token):", data)
         sys.exit(1)
 
-    state = secrets.token_urlsafe(24)
-    auth_url = f"https://{SHOP_DOMAIN}/admin/oauth/authorize?" + urlencode(
-        {
-            "client_id": CLIENT_ID,
-            "scope": SCOPES,
-            "redirect_uri": REDIRECT_URI,
-            "state": state,
-        }
+    expires_in = int(data.get("expires_in", 3600))
+    margin = min(300, max(0, expires_in // 10))
+    _token_cache["access_token"] = access_token
+    _token_cache["expires_at"] = time.time() + expires_in - margin
+
+    print(
+        f"[{datetime.datetime.now().strftime('%H:%M:%S')}] "
+        f"Token renovado (válido por ~{round(expires_in / 60)} min)."
     )
-    server = HTTPServer(("localhost", 8000), CallbackHandler)
-    server.expected_state = state
-    server.callback_params = None
-    webbrowser.open(auth_url)
-    server.serve_forever()
-    params = server.callback_params or {}
-    token_response = exchange_code_for_token(params["code"][0], CLIENT_SECRET)
-    with open(OUTPUT_FILE, "w", encoding="utf-8") as file:
-        json.dump(token_response, file, indent=2)
-    return token_response.get("access_token")
+    sys.stdout.flush()
+    return access_token
+
+
+def get_valid_access_token(force_refresh=False):
+    if (
+        not force_refresh
+        and _token_cache["access_token"]
+        and time.time() < _token_cache["expires_at"]
+    ):
+        return _token_cache["access_token"]
+    return fetch_access_token()
 
 
 # ==========================================
@@ -233,7 +181,8 @@ def gerar_perfil_americano():
 # ==========================================
 # CRIAÇÃO REST DA VENDA
 # ==========================================
-def rest_request(access_token, endpoint, payload):
+def rest_request(endpoint, payload, retry_on_401=True):
+    access_token = get_valid_access_token()
     url = f"https://{SHOP_DOMAIN}/admin/api/{API_VERSION}/{endpoint}"
     body = json.dumps(payload).encode("utf-8")
     request = Request(
@@ -249,14 +198,20 @@ def rest_request(access_token, endpoint, payload):
         with urlopen(request, timeout=30) as response:
             return json.loads(response.read().decode("utf-8"))
     except HTTPError as error:
-        print("Erro Shopify:", error.read().decode("utf-8"))
+        error_body = error.read().decode("utf-8")
+        if error.code == 401 and retry_on_401:
+            print("Token rejeitado (401). Gerando um novo e tentando novamente...")
+            sys.stdout.flush()
+            get_valid_access_token(force_refresh=True)
+            return rest_request(endpoint, payload, retry_on_401=False)
+        print("Erro Shopify:", error.code, error_body)
         return None
     except Exception as e:
         print(f"Erro de conexão com Shopify: {e}")
         return None
 
 
-def create_paid_order(access_token):
+def create_paid_order():
     amount = DOUBLE_AMOUNT if random.random() < 0.2 else BASE_AMOUNT
     perfil = gerar_perfil_americano()
 
@@ -301,7 +256,7 @@ def create_paid_order(access_token):
             },
         }
     }
-    result = rest_request(access_token, "orders.json", payload)
+    result = rest_request("orders.json", payload)
     if result and "order" in result:
         order = result["order"]
         nome_completo = f"{perfil['first_name']} {perfil['last_name']}"
@@ -324,7 +279,6 @@ def calcular_intervalo_vendas():
     hora_atual = agora.hour
     dia_semana = agora.weekday()
 
-    # Intervalos reduzidos proporcionalmente (÷ 1.4) para +40% de volume/faturamento
     if 8 <= hora_atual <= 10 or 17 <= hora_atual <= 19:
         intervalo = random.randint(570, 855)      # ~9,5 a 14,2 min
     elif 11 <= hora_atual <= 16:
@@ -341,10 +295,9 @@ def calcular_intervalo_vendas():
 def main():
     print("=== INICIANDO GERADOR DE VENDAS US (+40% | CEP VALIDADO) ===")
     sys.stdout.flush()
-    access_token = get_or_create_offline_token()
+    get_valid_access_token()
 
     start_time = time.time()
-    # 3h50min para encerrar antes do próximo ciclo de 4h do GitHub Actions
     max_duration = (3 * 3600) + (50 * 60)
 
     while (time.time() - start_time) < max_duration:
@@ -353,7 +306,7 @@ def main():
                 f"[{datetime.datetime.now().strftime('%H:%M:%S')}] Tentando gerar venda..."
             )
             sys.stdout.flush()
-            create_paid_order(access_token)
+            create_paid_order()
         except Exception as e:
             print(
                 f"[{datetime.datetime.now().strftime('%H:%M:%S')}] ERRO CRÍTICO no ciclo: {e}"
